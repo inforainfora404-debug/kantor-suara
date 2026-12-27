@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kantor Suara AI</title>
+<style>
+:root{--bg:#f4f2ee;--card:#fff;--ink:#1d2430;--mut:#667085;--acc:#0f766e;--line:#ddd8cf}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--ink:#e8ecf1;--mut:#98a2b3;--acc:#2dd4bf;--line:#2e3744}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:16px}
+h1{margin:8px 0 2px;font-size:24px}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input[type=password],input[type=file],input[type=number],select,textarea{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+input[type=range]{width:100%}
+button{padding:11px 14px;border:0;border-radius:8px;background:var(--acc);color:var(--card);font:600 15px system-ui,sans-serif;cursor:pointer;margin:8px 6px 0 0}
+button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+small,.mut{color:var(--mut)}
+video,audio{width:100%;margin-top:10px;border-radius:8px}
+.staff{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.staff div{text-align:center;border:1px solid var(--line);border-radius:10px;padding:8px 4px;font-size:12px}
+.staff b{display:block;font-size:26px}
+.staff .on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.row{border-top:1px solid var(--line);padding:10px 0}
+.row .t{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.row .t input{width:90px}
+.row .t button{margin:0 0 0 auto;padding:6px 10px}
+#status{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+<h1>Kantor Suara AI</h1>
+<div class="mut">Teks di video dibacakan jadi suara.</div>
+
+<div class="card staff">
+  <div id="s1"><b>👀</b>Pembaca</div>
+  <div id="s2"><b>🎙️</b>Pengisi Suara</div>
+  <div id="s3"><b>⏱️</b>Penyelaras</div>
+  <div id="s4"><b>🎚️</b>Penata Audio</div>
+</div>
+<div class="card" id="status" role="status">Siap. Mulai dari langkah 1.</div>
+
+<div class="card">
+  <h2>1. Kunci dan video</h2>
+  <label for="key">Gemini API key</label>
+  <input type="password" id="key" autocomplete="off">
+  <label style="font-weight:400"><input type="checkbox" id="remember"> Ingat di perangkat ini (jangan centang di HP orang lain)</label>
+  <label for="file">Video (maksimal 14 MB)</label>
+  <input type="file" id="file" accept="video/*">
+  <video id="preview" controls playsinline hidden></video>
+  <button id="read">Baca teks di video</button>
+  <button id="addRow" class="alt">Tambah teks manual</button>
+</div>
+
+<div class="card">
+  <h2>2. Periksa teks dan waktunya (detik)</h2>
+  <div id="rows"><small>Belum ada teks.</small></div>
+</div>
+
+<div class="card">
+  <h2>3. Pilih suara</h2>
+  <label for="voice">Suara</label>
+  <select id="voice"></select>
+  <label for="style">Gaya bicara</label>
+  <select id="style">
+    <option value="natural, santai, jelas">Santai</option>
+    <option value="ceria dan bersemangat">Semangat</option>
+    <option value="serius dan informatif seperti pembaca berita">Serius</option>
+    <option value="hangat, lembut, seperti bercerita">Bercerita</option>
+    <option value="tenang dan sopan">Tenang</option>
+  </select>
+  <label for="tts">Model suara</label>
+  <select id="tts">
+    <option value="gemini-3.8-flash-lite-tts">Hemat (Flash-Lite)</option>
+    <option value="gemini-3.8-flash-tts">Lebih bagus (Flash)</option>
+  </select>
+  <label for="duck">Volume suara asli saat narasi: <span id="duckVal">15</span>%</label>
+  <input type="range" id="duck" min="0" max="100" value="15">
+  <button id="try" class="alt">Coba suara</button>
+  <button id="make">Buat suara</button>
+  <audio id="sample" controls hidden></audio>
+</div>
+
+<div class="card" id="result" hidden>
+  <h2>4. Hasil</h2>
+  <audio id="out" controls></audio>
+  <a id="dlWav" download="narasi.wav"><button>Unduh audio (WAV)</button></a>
+  <button id="render">Gabungkan ke video</button>
+  <div><small>Penggabungan berjalan selama durasi video. Biarkan layar menyala dan halaman tetap terbuka.</small></div>
+  <video id="final" controls playsinline hidden></video>
+  <a id="dlVid"></a>
+</div>
+
+<small>Video dan teks dikirim ke Google Gemini. Di paket gratis, data dapat dipakai Google untuk meningkatkan produknya, jadi jangan upload video pribadi. Jangan taruh API key di file GitHub.</small>
+</main>
+
+<script>
+const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const READ_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const VOICES = 'Kore:tegas,Puck:ceria,Zephyr:cerah,Charon:informatif,Fenrir:antusias,Leda:muda,Orus:tegas,Aoede:ringan,Callirrhoe:santai,Autonoe:cerah,Enceladus:mendesah,Iapetus:jernih,Umbriel:santai,Algieba:halus,Despina:halus,Erinome:jernih,Algenib:serak,Rasalgethi:informatif,Laomedeia:ceria,Achernar:lembut,Alnilam:tegas,Schedar:datar,Gacrux:dewasa,Pulcherrima:lugas,Achird:ramah,Zubenelgenubi:kasual,Vindemiatrix:lembut,Sadachbia:hidup,Sadaltager:berwawasan,Sulafat:hangat'.split(',');
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const cache = new Map();   // suara yang sudah dibuat, supaya tidak memakai kuota lagi
+let file = null, mix = null, busy = false;
+
+VOICES.forEach(v => { const [n, d] = v.split(':'); $('voice').add(new Option(n + ' (' + d + ')', n)); });
+try { const k = localStorage.getItem('gkey'); if (k) { $('key').value = k; $('remember').checked = true; } } catch (e) {}
+function saveKey() {
+  try { $('remember').checked ? localStorage.setItem('gkey', $('key').value.trim()) : localStorage.removeItem('gkey'); } catch (e) {}
+}
+$('remember').onchange = saveKey;
+$('key').onchange = saveKey;
+$('duck').oninput = () => $('duckVal').textContent = $('duck').value;
+
+function say(msg, staff) {
+  $('status').textContent = msg;
+  for (let i = 1; i <= 4; i++) $('s' + i).classList.toggle('on', i === staff);
+}
+
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  const buttons = [...document.querySelectorAll('button'), $('file')];
+  buttons.forEach(b => b.disabled = true);
+  try { await fn(); }
+  catch (e) { say('Gagal: ' + e.message); }
+  finally { busy = false; [...document.querySelectorAll('button'), $('file')].forEach(b => b.disabled = false); }
+}
+
+async function gemini(model, body) {
+  const key = $('key').value.trim();
+  if (!key) throw new Error('Isi Gemini API key dulu.');
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(API + model + ':generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body)
+    });
+    if (res.ok) return res.json();
+    const info = await res.json().catch(() => ({}));
+    if ((res.status === 429 || res.status === 503) && attempt < 2) {
+      say('Server sibuk atau kena limit per menit. Menunggu 35 detik...', 2);
+      await sleep(35000);
+      continue;
+    }
+    const err = new Error(res.status === 429
+      ? 'Kuota gratis habis. Coba lagi nanti (kuota harian reset sekitar jam 14.00-15.00 WIB). Suara yang sudah jadi tetap tersimpan selama halaman tidak ditutup.'
+      : (info.error && info.error.message) || 'Kode ' + res.status);
+    err.status = res.status;
+    throw err;
+  }
+}
+
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  if (f.size > 14 * 1024 * 1024) { $('file').value = ''; say('Video lebih dari 14 MB. Kompres atau potong dulu.'); return; }
+  file = f; mix = null; $('result').hidden = true;
+  $('rows').textContent = '';
+  $('preview').src = URL.createObjectURL(f);
+  $('preview').hidden = false;
+  say('Video dimuat. Tekan "Baca teks di video".');
+};
+
+function addRow(start = 0, end = 3, text = '') {
+  if (!$('rows').querySelector('.row')) $('rows').textContent = '';
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = '<div class="t"><input type="number" class="a" min="0" step="0.1" aria-label="Mulai"><span>s/d</span><input type="number" class="b" min="0" step="0.1" aria-label="Selesai"><button class="alt">Hapus</button></div><textarea rows="2" aria-label="Teks"></textarea>';
+  row.querySelector('.a').value = start;
+  row.querySelector('.b').value = end;
+  row.querySelector('textarea').value = text;
+  row.querySelector('button').onclick = () => row.remove();
+  $('rows').appendChild(row);
+}
+$('addRow').onclick = () => addRow();
+
+function getRows() {
+  return [...$('rows').querySelectorAll('.row')].map(r => ({
+    start: Math.max(0, +r.querySelector('.a').value || 0),
+    end: +r.querySelector('.b').value || 0,
+    text: r.querySelector('textarea').value.trim()
+  })).filter(r => r.text).sort((a, b) => a.start - b.start);
+}
+
+const toBase64 = blob => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.split(',')[1]);
+  r.onerror = () => no(new Error('File tidak bisa dibaca.'));
+  r.readAsDataURL(blob);
+});
+
+$('read').onclick = () => run(async () => {
+  if (!file) throw new Error('Pilih video dulu.');
+  say('Pembaca sedang membaca teks di video...', 1);
+  const prompt = 'Baca semua teks yang TAMPIL DI LAYAR pada video ini (subtitle, judul, tulisan narasi). Abaikan watermark, nama akun, dan tombol. Gabungkan potongan teks yang merupakan satu kalimat menjadi satu item. Jangan menerjemahkan dan jangan mengarang. Jawab hanya JSON berupa array: [{"start": detik, "end": detik, "text": "..."}]. Jika tidak ada teks, jawab [].';
+  const body = {
+    contents: [{ role: 'user', parts: [
+      { inline_data: { mime_type: file.type || 'video/mp4', data: await toBase64(file) } },
+      { text: prompt }
+    ] }],
+    generationConfig: { responseMimeType: 'application/json' }
+  };
+  let data;
+  for (let i = 0; i < READ_MODELS.length; i++) {
+    try { data = await gemini(READ_MODELS[i], body); break; }
+    catch (e) { if (i === READ_MODELS.length - 1 || ![404, 429, 503].includes(e.status)) throw e; }
+  }
+  const raw = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').replace(/```json|```/g, '').trim();
+  let list;
+  try { list = JSON.parse(raw); } catch (e) { throw new Error('Jawaban AI tidak terbaca. Coba tekan sekali lagi.'); }
+  if (!Array.isArray(list) || !list.length) throw new Error('Tidak ada teks yang terbaca. Kamu bisa tambah teks manual.');
+  $('rows').textContent = '';
+  list.forEach(s => addRow(Number(s.start) || 0, Number(s.end) || 0, String(s.text || '')));
+  say('Ketemu ' + list.length + ' teks. Periksa dulu, lalu pilih suara.');
+});
+
+function wavFromPcm(bytes, rate) {
+  const h = new DataView(new ArrayBuffer(44));
+  const str = (o, s) => [...s].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); h.setUint32(4, 36 + bytes.length, true); str(8, 'WAVE'); str(12, 'fmt ');
+  h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  str(36, 'data'); h.setUint32(40, bytes.length, true);
+  return new Blob([h.buffer, bytes], { type: 'audio/wav' });
+}
+
+async function speak(text) {
+  const model = $('tts').value, voice = $('voice').value, style = $('style').value;
+  const id = [model, voice, style, text].join('|');
+  if (cache.has(id)) return cache.get(id);
+  const data = await gemini(model, {
+    contents: [{ role: 'user', parts: [{ text, speech_metadata: { style } }] }],
+    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice } } }
+  });
+  const part = data.candidates?.[0]?.content?.parts?.find(p => p.inlineData || p.inline_data);
+  if (!part) throw new Error('AI tidak mengirim suara. Coba lagi.');
+  const inline = part.inlineData || part.inline_data;
+  const bytes = Uint8Array.from(atob(inline.data), c => c.charCodeAt(0));
+  const isWav = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF';
+  const blob = isWav ? new Blob([bytes], { type: 'audio/wav' }) : wavFromPcm(bytes, 24000);
+  cache.set(id, blob);
+  return blob;
+}
+
+$('try').onclick = () => run(async () => {
+  say('Membuat contoh suara...', 2);
+  const blob = await speak('Halo, ini contoh suaraku untuk videomu.');
+  $('sample').src = URL.createObjectURL(blob);
+  $('sample').hidden = false;
+  say('Contoh siap, tekan putar.');
+});
+
+async function decode(blob) {
+  const ctx = new OfflineAudioContext(1, 1, 48000);
+  return ctx.decodeAudioData(await blob.arrayBuffer());
+}
+
+// buang hening di awal dan akhir
+function trim(d) {
+  let a = 0, b = d.length - 1;
+  while (a < b && Math.abs(d[a]) < 0.008) a++;
+  while (b > a && Math.abs(d[b]) < 0.008) b--;
+  return d.slice(Math.max(0, a - 1000), Math.min(d.length, b + 2000));
+}
+
+// percepat tanpa mengubah tinggi nada (WSOLA sederhana)
+function stretch(d, speed) {
+  if (speed <= 1.02 || d.length < 8000) return d;
+  const size = 2048, hop = size / 2, seek = 480;
+  const out = new Float32Array(Math.ceil(d.length / speed) + size);
+  const win = i => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / size);
+  let prev = 0;
+  for (let o = 0, n = 0; o + size < out.length; o += hop, n++) {
+    const ideal = Math.round(o * speed);
+    if (ideal + size + seek >= d.length) break;
+    let best = ideal;
+    if (n) {
+      let score = -Infinity;
+      for (let c = Math.max(0, ideal - seek); c <= ideal + seek; c += 4) {
+        let s = 0;
+        for (let i = 0; i < hop; i += 4) s += d[c + i] * d[prev + hop + i];
+        if (s > score) { score = s; best = c; }
+      }
+    }
+    for (let i = 0; i < size; i++) out[o + i] += d[best + i] * (n || i >= hop ? win(i) : 1);
+    prev = best;
+  }
+  return out.slice(0, Math.ceil(d.length / speed));
+}
+
+function encodeWav(samples, rate) {
+  const pcm = new DataView(new ArrayBuffer(samples.length * 2));
+  samples.forEach((v, i) => pcm.setInt16(i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return wavFromPcm(new Uint8Array(pcm.buffer), rate);
+}
+
+$('make').onclick = () => run(async () => {
+  const rows = getRows();
+  if (!rows.length) throw new Error('Belum ada teks.');
+  const rate = 48000;
+  const videoLen = isFinite($('preview').duration) ? $('preview').duration : 0;
+  const clips = [];
+  let cursor = 0, late = 0;
+  for (let i = 0; i < rows.length; i++) {
+    say('Pengisi Suara membuat bagian ' + (i + 1) + ' dari ' + rows.length + '...', 2);
+    const audio = await decode(await speak(rows[i].text));
+    let d = trim(audio.getChannelData(0));
+    say('Penyelaras mengepaskan bagian ' + (i + 1) + '...', 3);
+    const start = Math.max(rows[i].start, cursor);
+    const limit = i + 1 < rows.length ? rows[i + 1].start : (videoLen || rows[i].end);
+    const room = Math.max(limit - start, 0.5);
+    d = stretch(d, Math.min(1.35, d.length / rate / room));
+    if (d.length / rate > room + 0.15) late++;
+    const peak = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0.01);
+    d = d.map(v => v * 0.9 / peak);
+    clips.push({ start, data: d });
+    cursor = start + d.length / rate;
+  }
+
+  say('Penata Audio mencampur suara...', 4);
+  let original = null;
+  if (file) { try { original = await decode(file); } catch (e) {} }
+  const total = Math.max(videoLen, cursor + 0.3);
+  const out = new Float32Array(Math.ceil(total * rate));
+  if (original) {
+    const duck = $('duck').value / 100;
+    const gain = new Float32Array(out.length).fill(1);
+    const fade = rate * 0.15;
+    clips.forEach(c => {
+      const a = Math.round(c.start * rate), b = a + c.data.length;
+      for (let i = Math.max(0, a - fade); i < Math.min(out.length, b + fade); i++) {
+        const edge = i < a ? (a - i) / fade : i > b ? (i - b) / fade : 0;
+        gain[i | 0] = Math.min(gain[i | 0], duck + (1 - duck) * edge);
+      }
+    });
+    for (let ch = 0; ch < original.numberOfChannels; ch++) {
+      const src = original.getChannelData(ch);
+      for (let i = 0; i < Math.min(src.length, out.length); i++) out[i] += src[i] * gain[i] / original.numberOfChannels;
+    }
+  }
+  clips.forEach(c => {
+    const a = Math.round(c.start * rate);
+    for (let i = 0; i < c.data.length && a + i < out.length; i++) out[a + i] += c.data[i];
+  });
+  mix = encodeWav(out, rate);
+  const url = URL.createObjectURL(mix);
+  $('out').src = url;
+  $('dlWav').href = url;
+  $('result').hidden = false;
+  let msg = 'Selesai. Dengarkan di bagian Hasil.';
+  if (file && !original) msg += '\nSuara asli video tidak bisa dibaca, jadi hasilnya hanya narasi.';
+  if (late) msg += '\n' + late + ' bagian terlalu panjang untuk waktunya. Persingkat teksnya kalau terasa mundur.';
+  if (videoLen && cursor > videoLen + 0.2) msg += '\nNarasi lebih panjang dari video, ujungnya akan terpotong di video.';
+  say(msg);
+});
+
+$('render').onclick = () => run(async () => {
+  if (!file || !mix) throw new Error('Butuh video dan suara dulu.');
+  const canvas = document.createElement('canvas');
+  if (!window.MediaRecorder || !canvas.captureStream) throw new Error('Browser ini tidak bisa menggabungkan video. Unduh audionya lalu gabungkan di aplikasi edit video.');
+  const ac = new AudioContext();
+  const video = document.createElement('video');
+  try {
+    await ac.resume();
+    video.src = URL.createObjectURL(file);
+    video.muted = true; video.playsInline = true;
+    await new Promise((ok, no) => { video.onloadeddata = ok; video.onerror = () => no(new Error('Video tidak bisa diputar.')); video.load(); });
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const g = canvas.getContext('2d');
+    const source = ac.createBufferSource();
+    source.buffer = await ac.decodeAudioData(await mix.arrayBuffer());
+    const dest = ac.createMediaStreamDestination();
+    source.connect(dest);
+    const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    const type = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6000000 });
+    const chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    const stopped = new Promise(ok => rec.onstop = ok);
+    let live = true;
+    const draw = () => { if (!live) return; g.drawImage(video, 0, 0, canvas.width, canvas.height); requestAnimationFrame(draw); };
+    await video.play();
+    draw(); rec.start(); source.start();
+    say('Penata Audio menggabungkan video. Tunggu sampai selesai...', 4);
+    await new Promise(ok => video.onended = ok);
+    live = false; rec.stop(); await stopped;
+    const blob = new Blob(chunks, { type: type.split(';')[0] });
+    const url = URL.createObjectURL(blob);
+    $('final').src = url; $('final').hidden = false;
+    const a = $('dlVid');
+    a.href = url;
+    a.download = 'video-bersuara.' + (type.startsWith('video/mp4') ? 'mp4' : 'webm');
+    a.innerHTML = '<button>Unduh video</button>';
+    say('Video jadi. Tonton dulu sebelum dipakai.');
+  } finally { ac.close(); }
+});
+</script>
+</body>
+</html>
